@@ -9,7 +9,7 @@ const modes = @import("cache_modes.zig");
 const rows = @import("rows_store.zig");
 const rmTree = @import("prompt_imprint_test.zig").rmTree;
 const LaneHost = @import("lane_host.zig").LaneHost;
-const Snap = struct { rows: []u64 };
+const Snap = struct { rows: []u64, charged: u64 = 0 };
 fn stepHash(prev: u64, tok: u32, dec: bool) u64 {
     const x = (prev ^ (@as(u64, tok) *% 0x9E3779B97F4A7C15) ^ (if (dec) @as(u64, 0xD1B54A32D192ED03) else 0)) *% 0xBF58476D1CE4E5B9;
     return x ^ (x >> 27);
@@ -20,6 +20,10 @@ fn nextToken(st: u64, pos: u64) u32 {
 const ExactTarget = struct {
     gpa: std.mem.Allocator,
     dec: bool = false,
+    virtual_charge: ?*const fn (u32, bool) u64 = null,
+    interrupt_at: ?usize = null,
+    interrupt_hook: ?*const fn (*anyopaque) anyerror!void = null,
+    interrupt_ctx: *anyopaque = undefined,
     fail_on: ?u32 = null,
     stall: bool = false,
     rounds: u32 = 0,
@@ -45,7 +49,7 @@ const ExactTarget = struct {
         return .{ .ptr = self, .vtable = &.{ .prefill = prefill, .first = first, .queue = queue, .read = read, .verify = verify, .keep = keep, .draft = draft, .release = release } };
     }
     fn snapshots(self: *ExactTarget) pc.Snapshots {
-        return .{ .ptr = self, .vtable = &.{ .bytes = snapBytes, .save = snapSave, .restore = snapRestore, .drop = snapDrop, .rows = &rows_img } };
+        return .{ .ptr = self, .vtable = &.{ .bytes = snapBytes, .save = snapSave, .restore = snapRestore, .drop = snapDrop, .charged = snapCharged, .rows = &rows_img } };
     }
     fn prefill(p: *anyopaque, s: *lanes.Stream) !void {
         const self = of(p);
@@ -64,6 +68,14 @@ const ExactTarget = struct {
             };
             try self.kv.append(self.gpa, stepHash(prev, s.prompt()[i], in_span));
             for (s.reuse.marks) |mk| if (mk == i + 1) if (s.reuse.hook) |hk| hk.at(hk.ptr, s, mk);
+            if (s.max_new == 0 and self.interrupt_at == i + 1) {
+                self.interrupt_at = null;
+                if (self.interrupt_hook) |hook| try hook(self.interrupt_ctx);
+                if (i + 1 < s.prompt_len) {
+                    s.keepInterruptedPrefill(@intCast(i + 1));
+                    return error.Yielded;
+                }
+            }
         }
     }
     fn first(p: *anyopaque, s: *lanes.Stream, pos: u64) !u64 {
@@ -121,15 +133,21 @@ const ExactTarget = struct {
         self.slot_s, self.held = .{ null, 0 };
         self.kv.clearRetainingCapacity();
     }
-    fn snapBytes(_: *anyopaque, at: u32) u64 {
+    fn snapBytes(p: *anyopaque, at: u32) u64 {
+        if (of(p).virtual_charge) |f| return f(at, true);
         return @as(u64, at) * 8 + 64;
+    }
+    fn snapCharged(_: *anyopaque, saved: pc.Saved) u64 {
+        return @as(*Snap, @ptrCast(@alignCast(saved))).charged;
     }
     fn snapSave(p: *anyopaque, owner: ?*anyopaque, at: u32) !pc.Saved {
         const self = of(p);
         if (self.slot_s != @as(*lanes.Stream, @ptrCast(@alignCast(owner.?)))) return error.WrongOwner;
         if (self.kv.items.len != at) return error.SnapshotLengthMismatch;
         const snap = try self.gpa.create(Snap);
-        snap.* = .{ .rows = try self.gpa.dupe(u64, self.kv.items[0..at]) };
+        const s = self.slot_s.?;
+        const charged = if (self.virtual_charge) |f| f(at, s.max_new > 1 and at < s.prompt_len) else snapBytes(p, at);
+        snap.* = .{ .rows = try self.gpa.dupe(u64, self.kv.items[0..at]), .charged = charged };
         return snap;
     }
     fn snapRestore(_: *anyopaque, _: ?*anyopaque, _: pc.Saved) !void {}
@@ -159,19 +177,19 @@ const ExactTarget = struct {
     }
     fn imgBlank(p: *anyopaque, at: u32) !pc.Saved {
         const snap = try of(p).gpa.create(Snap);
-        snap.* = .{ .rows = try of(p).gpa.alloc(u64, at) };
+        snap.* = .{ .rows = try of(p).gpa.alloc(u64, at), .charged = snapBytes(p, at) };
         return snap;
     }
 };
-const Reply = struct {
+pub const Reply = struct {
     mutex: std.Io.Mutex = .init,
     cached: u32 = 0,
     tokens: std.ArrayList(u32) = .empty,
     done: ?api.Reason = null,
-    fn deinit(r: *Reply) void {
+    pub fn deinit(r: *Reply) void {
         r.tokens.deinit(t.allocator);
     }
-    fn event(ctx: *anyopaque, _: api.Id, e: *const api.Event) void {
+    pub fn event(ctx: *anyopaque, _: api.Id, e: *const api.Event) void {
         const r: *Reply = @ptrCast(@alignCast(ctx));
         r.mutex.lockUncancelable(std.testing.io);
         defer r.mutex.unlock(std.testing.io);
@@ -182,7 +200,7 @@ const Reply = struct {
             else => {},
         }
     }
-    fn wait(r: *Reply) api.Reason {
+    pub fn wait(r: *Reply) api.Reason {
         while (true) {
             r.mutex.lockUncancelable(std.testing.io);
             const d = r.done;
@@ -192,14 +210,14 @@ const Reply = struct {
         }
     }
 };
-const Rig = struct {
+pub const Rig = struct {
     cfg: lanes.Config,
     target: ExactTarget,
     store: pc.Store,
     clk: lanes.fake.FixedClock = .{},
     core: lanes.Engine = undefined,
     host: LaneHost = undefined,
-    fn open(a: std.mem.Allocator, drafted: bool, dec: bool, cached: bool) !*Rig {
+    pub fn open(a: std.mem.Allocator, drafted: bool, dec: bool, cached: bool) !*Rig {
         const r = try a.create(Rig);
         r.* = .{
             .cfg = try lanes.Config.init(a, .{ .exact_width = 4, .gpu_tokens = false, .mtp = drafted, .speculate = drafted, .speculate_early = false, .drafts = if (drafted) 3 else 0 }, 4, if (drafted) 3 else 0),
@@ -212,7 +230,7 @@ const Rig = struct {
         r.host.cache, r.host.decoded_rows, r.host.keep_reply = .{ if (cached) &r.store else null, dec, cached };
         return r;
     }
-    fn close(r: *Rig, a: std.mem.Allocator) void {
+    pub fn close(r: *Rig, a: std.mem.Allocator) void {
         r.host.stop();
         r.core.deinit();
         r.store.deinit();
@@ -220,7 +238,7 @@ const Rig = struct {
         r.cfg.deinit(a);
         a.destroy(r);
     }
-    fn turn(r: *Rig, id: api.Id, req: *const api.Request) !Reply {
+    pub fn turn(r: *Rig, id: api.Id, req: *const api.Request) !Reply {
         var rep: Reply = .{};
         errdefer rep.deinit();
         try r.host.engine().submit(id, req, .{ .ctx = &rep, .event = Reply.event });
@@ -368,4 +386,8 @@ test "prompt_cache reply keep: same-turn pre-reply anchor survives eviction ahea
     var r_drift = try rig.turn(3, &.{ .prompt = &drifted, .max_tokens = 3 });
     defer r_drift.deinit();
     try t.expectEqual(@as(u32, 5), r_drift.cached);
+}
+
+test {
+    _ = @import("lane_host_warm_eviction_test.zig");
 }

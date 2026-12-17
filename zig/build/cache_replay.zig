@@ -16,6 +16,11 @@ pub fn steps(b: *std.Build) void {
     b.step("cache-replay", "Replay synthetic agent traces on native main and experimental eviction selectors").dependOn(&replay.step);
     const tests = b.addTest(.{ .root_module = b.createModule(.{ .root_source_file = b.path("zig/cache_replay_test.zig"), .target = target, .optimize = .debug, .link_libc = true, .imports = debug_imports }), .filters = &.{"cache replay:"} });
     b.step("test-cache-replay-host", "Replay equivalence, ownership, accounting and selector witnesses without devices").dependOn(&b.addRunArtifact(tests).step);
+    const warm_eviction = b.step("test-prompt-cache-warm-eviction-host", "Reply and warm snapshots preserve the active prefix under a 2 GiB budget");
+    for ([_]std.builtin.OptimizeMode{ .Debug, .ReleaseSafe }) |mode| {
+        const root = b.createModule(.{ .root_source_file = b.path("zig/src/core/lane_host_warm_eviction_test.zig"), .target = target, .optimize = mode, .link_libc = true, .imports = &.{.{ .name = "lanes", .module = if (mode == .debug) lanes_debug else lanes }} });
+        warm_eviction.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = root, .filters = &.{"warm cache eviction:"} })).step);
+    }
     const existing = b.addTest(.{ .root_module = cache_debug });
     const prompt_cache = b.step("test-prompt-cache-host", "The snapshot store's existing host suite without a device backend");
     _ = @import("shard_helper.zig").attach(b, prompt_cache, existing, 4);

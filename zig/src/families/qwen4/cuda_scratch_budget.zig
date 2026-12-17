@@ -54,6 +54,8 @@ pub fn bytes(c: *const cfg.Config, g: qsa.Geometry, s: @import("native_admission
     const call: qsa.Call = .{ .rows = s.call_rows, .start = s.capacity - s.call_rows, .capacity = s.capacity, .eps = c.eps, .gate = false, .phase_scratch = true, .retain_scratch = true };
     const workspace = try @import("cuda_scratch.zig").layout(try qsa.sizes(g, call), call);
     try b.add(1, try life.aligned(workspace.stats.peak, 4), 1, 2, 2);
+    try b.add(1, try life.aligned(try qsa.compactRawBytes(g, s.call_rows), 4), 1, 2, 2);
+    try b.add(1, 4, 1, 2, 2);
     try b.add(s.rows, c.hidden, 2, 2, 2);
     try b.hc(c, s.rows, 3, 3, true);
     if (c.experts > 0) {

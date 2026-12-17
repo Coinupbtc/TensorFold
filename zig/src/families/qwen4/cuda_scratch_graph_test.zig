@@ -29,6 +29,9 @@ const G = struct {
         const mark = arena.used;
         defer arena.rewind(mark) catch unreachable;
         _ = try arena.take(1, (try std.math.add(usize, layout.stats.peak, 3)) / 4, .f32);
+        const raw_span = try @import("cuda_attention.zig").compactRawBytes(geometry, x.rows);
+        _ = try arena.take(1, (try std.math.add(usize, raw_span, 3)) / 4, .f32);
+        _ = try arena.take(1, 1, .i32);
     }
 };
 

@@ -144,7 +144,8 @@ fn keepAt(h: *LaneHost, job: *Job, stream: *anyopaque, at: u32, cancelled: bool,
     const keep_others = store.keep_others;
     store.keep_others = keep_others or handoff;
     defer store.keep_others = keep_others;
-    const planned = cancelled or handoff or std.mem.indexOfScalar(u32, job.marks, at) != null;
+    const warm_end = h.info_.warm_turns and job.request.max_tokens == 0 and at == job.request.prompt.len;
+    const planned = cancelled or handoff or warm_end or std.mem.indexOfScalar(u32, job.marks, at) != null;
     if (cancelled) {
         const bytes = store.family.vtable.bytes(store.family.ptr, at);
         const can = reserve.evictable(store, null, job.cacheKey());

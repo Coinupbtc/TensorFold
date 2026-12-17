@@ -40,6 +40,13 @@ pub fn steps(b: *std.Build, parent: *std.Build.Step) void {
     const m = family;
     b.step("test-qwen4-scratch-host", "CUDA scratch lifetimes, alias controls and TFQ reservation savings")
         .dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = m, .filters = &.{"Qwen4 scratch lifetime:"} })).step);
+    const cache_resume = b.step("test-qwen4-qsa-cache-resume-host", "CUDA QSA cache save and resume in Debug and ReleaseSafe");
+    for ([_]std.builtin.OptimizeMode{ .Debug, .ReleaseSafe }) |mode| {
+        const root = module(b, b.graph.host, mode, core);
+        root.root_source_file = b.path("zig/qwen4_qsa_cache_host.zig");
+        cache_resume.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = root, .filters = &.{ "Qwen4 CUDA QSA cache:", "Qwen4 CUDA QSA compaction:", "Qwen4 prompt state:", "Qwen4 shared prompt cache:" } })).step);
+    }
+    parent.dependOn(cache_resume);
     const tfp6_schedule = module(b, b.graph.host, .ReleaseSafe, core);
     tfp6_schedule.root_source_file = b.path("zig/qwen4_tfp6_schedule_host.zig");
     const schedule_run = b.addRunArtifact(b.addTest(.{ .root_module = tfp6_schedule, .filters = &.{"Qwen4 TFP6 scheduling:"} }));

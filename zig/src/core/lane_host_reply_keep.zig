@@ -120,6 +120,15 @@ pub fn pinReplyHistory(store: *const pc.Store, entry: *const pc.Entry, history: 
     return bytes <= store.budget and slots <= store.most;
 }
 
+/// A warm continuation retains its original pre-reply anchor when both it and the new endpoint fit.
+pub fn warmHistory(h: *LaneHost, job: *LaneHost.Job, stands: u32) ?*pc.Entry {
+    if (!job.request.isWarmContinuation()) return null;
+    const store = job.promptStore() orelse return null;
+    const born = job.request.bornLen();
+    const prefix = born -| @as(u32, @intFromBool(store.rules.lookahead == 0));
+    return findSameTurnAnchor(store, job.cacheKey(), prefix, born, h.spans(job.request), job.request.images, job.frame, stands);
+}
+
 /// Save exact reply-end state on clean finish after speculative rollback settles and before slot release.
 pub fn keepReply(h: *LaneHost, s: *lanes.Stream) void {
     if (!h.keep_reply or !s.finished or (s.reason != .stop and s.reason != .length)) return;

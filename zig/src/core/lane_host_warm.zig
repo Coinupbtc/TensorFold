@@ -47,7 +47,17 @@ pub fn pass(h: *LaneHost, job: *Job, began: i96) bool {
         const previous_gen = store.request_gen;
         store.request_gen = job.request_gen;
         defer store.request_gen = previous_gen;
-        _ = if (keepsEnd(store, job)) store.keepBornFrame(job.cacheKey(), job.request.bornLen(), @intCast(job.request.prompt.len), &job.stream, job.request.chunks, h.spans(job.request), job.request.images, job.frame) else false;
+        if (keepsEnd(store, job)) {
+            const at: u32 = @intCast(job.request.prompt.len);
+            const pin = @import("lane_host_reply_keep.zig").warmHistory(h, job, at);
+            if (pin) |e| e.borrowers += 1;
+            defer if (pin) |e| {
+                e.borrowers -= 1;
+            };
+            if (job.request.scope == 0) {
+                @import("lane_cache_queue.zig").keep(h, job, &job.stream, at);
+            } else _ = store.keepBornFrame(job.cacheKey(), job.request.bornLen(), at, &job.stream, job.request.chunks, h.spans(job.request), job.request.images, job.frame);
+        }
     }
     be.release(&job.stream);
     h.remove(job);
