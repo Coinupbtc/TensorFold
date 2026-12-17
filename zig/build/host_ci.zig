@@ -81,6 +81,7 @@ const linux_deepseek = [_][]const u8{
 };
 
 const linux_fast = [_][]const u8{
+    "test-stream-tool-host",
     "compile-checkpoint-identity",
     "compile-cluster-header-host",
     "compile-digest-cache",
