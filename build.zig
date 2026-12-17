@@ -450,6 +450,7 @@ pub fn build(b: *std.Build) void {
     @import("zig/build/save_guard.zig").wire(b);
     @import("zig/build/cpu_contract.zig").steps(b, test_step);
     @import("zig/build/seal_kv_tcq_host.zig").wire(b, test_step);
+    @import("zig/build/tier_residency_host.zig").wire(b, optimize, test_step);
     @import("zig/build/bf16_round.zig").wire(b, test_step);
     @import("zig/build/tfq3_format.zig").wire(b, test_step);
     @import("zig/build/chunked_write.zig").wire(b, test_step);
