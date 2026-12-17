@@ -71,6 +71,8 @@ pub const attention_plan = @import("attention_plan.zig");
 pub const metal_attention = @import("metal_attention.zig");
 pub const metal_attention_batch = @import("metal_attention_batch.zig");
 pub const metal_attention_stage = @import("metal_attention_stage.zig");
+pub const metal_mtp_chain = @import("metal_mtp_chain.zig");
+pub const metal_qsa_splitk = @import("metal_qsa_splitk.zig");
 pub const cuda_gdn = @import("cuda_gdn.zig");
 pub const gdn_reference = @import("gdn_reference.zig");
 pub const gdn_contract = @import("gdn_contract.zig");
@@ -230,6 +232,8 @@ test {
     _ = @import("cuda_wide_prefill_test.zig");
     _ = @import("metal_q8_test.zig");
     _ = @import("metal_nax_q8_test.zig");
+    _ = @import("metal_wi28_s2b_test.zig");
+    _ = @import("metal_wi28_s2b_live_test.zig");
     _ = @import("hybrid_ngram");
 }
 pub const moe_quant = @import("moe_quant.zig");
